@@ -415,7 +415,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // 3. CONSULTAR EL CARRITO EN SPRING BOOT
     // ============================================
 
-    async function cargarCarrito() {
+    async function cargarCarrito(silencioso) {
         if (!ID_USUARIO) {
             carritoActual = [];
             renderizarCarrito();
@@ -451,6 +451,17 @@ document.addEventListener("DOMContentLoaded", function () {
             renderizarCheckout();
 
         } catch (error) {
+            if (silencioso) {
+                // Al abrir la página no mostramos una ventana de error:
+                // el cliente puede seguir navegando y el carrito se
+                // vuelve a consultar cuando agrega un producto.
+                console.error("No se pudo cargar el carrito:", error);
+                carritoActual = [];
+                renderizarCarrito();
+                renderizarOffcanvas();
+                renderizarCheckout();
+                return;
+            }
             mostrarError(error);
         }
     }
@@ -1398,6 +1409,6 @@ document.addEventListener("DOMContentLoaded", function () {
     // ============================================
 
     renderizarConfirmacion();
-    cargarCarrito();
+    cargarCarrito(true);
 
 });

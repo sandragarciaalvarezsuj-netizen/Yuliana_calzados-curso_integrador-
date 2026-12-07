@@ -5,10 +5,13 @@ import com.example.avance_n2.models.DetalleCarrito;
 import com.example.avance_n2.services.CarritoService;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -17,6 +20,9 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/carrito/{idUsuario}")
 public class CarritoApiController {
+
+    private static final Logger LOG =
+            LoggerFactory.getLogger(CarritoApiController.class);
 
     private final CarritoService carritoService;
 
@@ -32,37 +38,45 @@ public class CarritoApiController {
         List<DetalleCarrito> detalles =
                 carritoService.listarDetalles(idUsuario);
 
-        return detalles.stream().map(detalle -> {
+        List<Map<String, Object>> resultado = new ArrayList<>();
 
-            Map<String, Object> datos = new LinkedHashMap<>();
-            var variacion = detalle.getVariacion();
-            var producto = variacion.getProducto();
+        for (DetalleCarrito detalle : detalles) {
+            try {
+                resultado.add(convertir(detalle));
+            } catch (RuntimeException e) {
+                // Un producto o variación borrada no debe romper todo el carrito.
+                LOG.warn("Se omitió el detalle de carrito {} del usuario {}: {}",
+                        detalle.getIdDetalleCarrito(), idUsuario, e.toString());
+            }
+        }
 
-            datos.put("idDetalle", detalle.getIdDetalleCarrito());
-            datos.put("idVariacion", variacion.getIdVariacion());
-            datos.put("idProducto",
-                    producto.getIdProducto());
-            datos.put("modelo",
-                    producto.getModeloProd());
-            datos.put("imagen", producto.getImagenProd());
-            datos.put("precio",
-                    producto.getPrecioVenta());
+        return resultado;
+    }
 
-            datos.put("talla", variacion.getTalla());
-            datos.put("color", variacion.getColorPv());
+    private Map<String, Object> convertir(DetalleCarrito detalle) {
 
-            datos.put("cantidad", detalle.getCantidad());
+        Map<String, Object> datos = new LinkedHashMap<>();
+        var variacion = detalle.getVariacion();
+        var producto = variacion.getProducto();
+        BigDecimal precio = producto.getPrecioVenta() != null
+                ? producto.getPrecioVenta()
+                : BigDecimal.ZERO;
+        int cantidad = detalle.getCantidad() != null
+                ? detalle.getCantidad()
+                : 0;
 
-            datos.put(
-                    "subtotal",
-                    producto.getPrecioVenta()
-                            .multiply(BigDecimal.valueOf(
-                                    detalle.getCantidad()))
-            );
+        datos.put("idDetalle", detalle.getIdDetalleCarrito());
+        datos.put("idVariacion", variacion.getIdVariacion());
+        datos.put("idProducto", producto.getIdProducto());
+        datos.put("modelo", producto.getModeloProd());
+        datos.put("imagen", producto.getImagenProd());
+        datos.put("precio", precio);
+        datos.put("talla", variacion.getTalla());
+        datos.put("color", variacion.getColorPv());
+        datos.put("cantidad", cantidad);
+        datos.put("subtotal", precio.multiply(BigDecimal.valueOf(cantidad)));
 
-            return datos;
-
-        }).toList();
+        return datos;
     }
 
     // Agregar un producto al carrito
