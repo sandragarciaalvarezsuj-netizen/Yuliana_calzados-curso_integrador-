@@ -6,6 +6,8 @@ import com.example.avance_n2.repository.CarritoRepository;
 import com.example.avance_n2.repository.DetalleVentaWebRepository;
 import com.example.avance_n2.repository.ProductoVariacionRepository;
 import com.example.avance_n2.repository.VentaWebRepository;
+import com.example.avance_n2.repository.ZonaEnvioRepository;
+import com.example.avance_n2.services.MercadoPagoService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,6 +49,12 @@ class VentaWebControllerTest {
     @Mock
     private DetalleVentaWebRepository detalleVentaWebRepository;
 
+    @Mock
+    private ZonaEnvioRepository zonaEnvioRepository;
+
+    @Mock
+    private MercadoPagoService mercadoPagoService;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -56,7 +64,9 @@ class VentaWebControllerTest {
                         ventaWebRepository,
                         carritoRepository,
                         variacionRepository,
-                        detalleVentaWebRepository
+                        detalleVentaWebRepository,
+                        zonaEnvioRepository,
+                        mercadoPagoService
                 ))
                 .build();
     }
@@ -72,6 +82,25 @@ class VentaWebControllerTest {
                 .andExpect(model().attributeExists("estadosPedido"));
 
         verify(ventaWebRepository).findAllByOrderByFechaVentWebDesc();
+    }
+
+    @Test
+    void listarPedidosMarcaComoPagadoElPagoAprobadoEnMercadoPago() throws Exception {
+        VentaWeb pedido = pedido(30);
+        pedido.setMetodoPagoWeb("MercadoPago");
+        pedido.setEstadoPagoWeb("Pendiente");
+        pedido.setEstadoVentWeb("Pendiente");
+        when(ventaWebRepository.findAllByOrderByFechaVentWebDesc())
+                .thenReturn(List.of(pedido));
+        when(mercadoPagoService.estaConfigurado()).thenReturn(true);
+        when(mercadoPagoService.tienePagoAprobado(pedido)).thenReturn(true);
+
+        mockMvc.perform(get("/ventas-web"))
+                .andExpect(status().isOk());
+
+        assertEquals("Pagado", pedido.getEstadoPagoWeb());
+        assertEquals("En preparación", pedido.getEstadoVentWeb());
+        verify(ventaWebRepository).save(pedido);
     }
 
     @Test

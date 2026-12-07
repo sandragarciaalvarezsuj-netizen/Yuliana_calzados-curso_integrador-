@@ -29,6 +29,13 @@
             </li>
 
             <li class="nav-item">
+                <a class="nav-link" th:classappend="${activo == 'ofertas'} ? 'active'" th:href="@{/admin/ofertas}">
+                    <i class="bi bi-percent"></i>
+                    Ofertas
+                </a>
+            </li>
+
+            <li class="nav-item">
                 <a class="nav-link" th:classappend="${activo == 'categorias'} ? 'active'" th:href="@{/categorias}">
                     <i class="bi bi-tags"></i>
                     Categorías
@@ -53,6 +60,27 @@
                 <a class="nav-link" th:classappend="${activo == 'pedidos'} ? 'active'" th:href="@{/ventas-web}">
                     <i class="bi bi-receipt"></i>
                     Pedidos
+                </a>
+            </li>
+
+            <li class="nav-item">
+                <a class="nav-link" th:classappend="${activo == 'cajas'} ? 'active'" th:href="@{/cajas}">
+                    <i class="bi bi-cash-stack"></i>
+                    Cajas
+                </a>
+            </li>
+
+            <li class="nav-item">
+                <a class="nav-link" th:classappend="${activo == 'envios'} ? 'active'" th:href="@{/admin/zonas-envio}">
+                    <i class="bi bi-truck"></i>
+                    Envíos
+                </a>
+            </li>
+
+            <li class="nav-item">
+                <a class="nav-link" th:classappend="${activo == 'respaldos'} ? 'active'" th:href="@{/admin/respaldos}">
+                    <i class="bi bi-database-check"></i>
+                    Respaldos
                 </a>
             </li>
         </ul>
@@ -80,6 +108,12 @@
                     <a class="nav-link" th:href="@{/index}">
                         <i class="bi bi-shop"></i>
                         Ver tienda
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link" th:href="@{/manuales/manual-administrador.pdf}" target="_blank" rel="noopener">
+                        <i class="bi bi-question-circle"></i>
+                        Ayuda (manual)
                     </a>
                 </li>
                 <li class="nav-item">

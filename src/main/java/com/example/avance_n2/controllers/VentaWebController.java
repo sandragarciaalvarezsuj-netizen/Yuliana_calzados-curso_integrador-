@@ -11,6 +11,9 @@ import com.example.avance_n2.repository.CarritoRepository;
 import com.example.avance_n2.repository.DetalleVentaWebRepository;
 import com.example.avance_n2.repository.ProductoVariacionRepository;
 import com.example.avance_n2.repository.VentaWebRepository;
+import com.example.avance_n2.repository.ZonaEnvioRepository;
+import com.example.avance_n2.services.MercadoPagoService;
+import com.example.avance_n2.models.ZonaEnvio;
 
 import jakarta.transaction.Transactional;
 import jakarta.servlet.http.HttpSession;
@@ -49,17 +52,26 @@ public class VentaWebController {
     private final CarritoRepository carritoRepository;
     private final ProductoVariacionRepository variacionRepository;
     private final DetalleVentaWebRepository detalleRepository;
+    private final ZonaEnvioRepository zonaEnvioRepository;
+    private final MercadoPagoService mercadoPagoService;
+
+    static final String DIRECCION_RECOJO = "Recojo en tienda - Sede ";
+    static final java.util.Set<String> SEDES_RECOJO = java.util.Set.of("Trujillo", "Lima");
 
     public VentaWebController(
             VentaWebRepository ventaWebRepository,
             CarritoRepository carritoRepository,
             ProductoVariacionRepository variacionRepository,
-            DetalleVentaWebRepository detalleRepository) {
+            DetalleVentaWebRepository detalleRepository,
+            ZonaEnvioRepository zonaEnvioRepository,
+            MercadoPagoService mercadoPagoService) {
 
         this.ventaWebRepository = ventaWebRepository;
         this.carritoRepository = carritoRepository;
         this.variacionRepository = variacionRepository;
         this.detalleRepository = detalleRepository;
+        this.zonaEnvioRepository = zonaEnvioRepository;
+        this.mercadoPagoService = mercadoPagoService;
     }
 
     // Listar las ventas web
@@ -74,8 +86,11 @@ public class VentaWebController {
                 ? ""
                 : busqueda.trim().toLowerCase(Locale.ROOT);
 
-        List<VentaWeb> ventas = ventaWebRepository
-                .findAllByOrderByFechaVentWebDesc()
+        List<VentaWeb> todas = ventaWebRepository.findAllByOrderByFechaVentWebDesc();
+        // Antes de mostrar la lista, revisa en Mercado Pago los pedidos aún sin pagar
+        sincronizarPagosPendientes(todas);
+
+        List<VentaWeb> ventas = todas
                 .stream()
                 .filter(venta -> estado == null || estado.isBlank()
                         || estado.equals(venta.getEstadoVentWeb()))
@@ -94,6 +109,22 @@ public class VentaWebController {
         model.addAttribute("estadoFiltro", estado == null ? "" : estado);
         model.addAttribute("fechaFiltro", fecha);
         return "ventas-web/lista";
+    }
+
+    // Si un pedido pagado con Mercado Pago ya tiene el pago aprobado,
+    // lo marca como "Pagado" y pasa el pedido a "En preparación"
+    private void sincronizarPagosPendientes(List<VentaWeb> ventas) {
+        if (!mercadoPagoService.estaConfigurado()) {
+            return;
+        }
+        for (VentaWeb venta : ventas) {
+            if ("MercadoPago".equals(venta.getMetodoPagoWeb())
+                    && !"Pagado".equals(venta.getEstadoPagoWeb())
+                    && mercadoPagoService.tienePagoAprobado(venta)) {
+                MercadoPagoService.marcarComoPagado(venta);
+                ventaWebRepository.save(venta);
+            }
+        }
     }
 
     private boolean coincideBusqueda(VentaWeb venta, String termino) {
@@ -155,26 +186,70 @@ public class VentaWebController {
             );
         }
 
-        // Validar los datos de envío
-        if (solicitud.getDireccion() == null
-                || solicitud.getDireccion().isBlank()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Debes ingresar una dirección de envío."
-            );
+        // Tipo de entrega: recojo en tienda (gratis) o delivery por distrito
+        boolean recojo = "Recojo".equals(solicitud.getTipoEntrega());
+        ZonaEnvio zona = null;
+        String direccion;
+
+        if (recojo) {
+            if (!SEDES_RECOJO.contains(solicitud.getSedeRecojo())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Selecciona la sede de recojo: Trujillo o Lima."
+                );
+            }
+            direccion = DIRECCION_RECOJO + solicitud.getSedeRecojo();
+        } else {
+            if (solicitud.getIdZona() == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Selecciona el distrito de entrega."
+                );
+            }
+
+            zona = zonaEnvioRepository.findById(solicitud.getIdZona())
+                    .filter(ZonaEnvio::isActivo)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "No hacemos delivery al distrito seleccionado."
+                    ));
+
+            if (solicitud.getDireccion() == null
+                    || solicitud.getDireccion().isBlank()) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Debes ingresar una dirección de envío."
+                );
+            }
+
+            direccion = solicitud.getDireccion().trim()
+                    + ", " + zona.getDistrito()
+                    + ", " + zona.getCiudad();
         }
 
-        String direccion = solicitud.getDireccion().trim();
-
-        if (solicitud.getDepartamento() != null
-                && !solicitud.getDepartamento().isBlank()) {
-            direccion += ", " + solicitud.getDepartamento().trim();
-        }
-
-        if (solicitud.getReferencia() != null
+        if (!recojo
+                && solicitud.getReferencia() != null
                 && !solicitud.getReferencia().isBlank()) {
             direccion += " (Referencia: "
                     + solicitud.getReferencia().trim() + ")";
+        }
+
+        // Si recibe otra persona, se guarda quién recibe junto a la dirección
+        if (solicitud.isOtroDestinatario()) {
+            String nombreDestinatario = solicitud.getNombreDestinatario() == null
+                    ? "" : solicitud.getNombreDestinatario().trim();
+            String telefonoDestinatario = solicitud.getTelefonoDestinatario() == null
+                    ? "" : solicitud.getTelefonoDestinatario().trim();
+
+            if (nombreDestinatario.isEmpty() || telefonoDestinatario.isEmpty()) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Ingresa el nombre y teléfono de quien recibe el pedido."
+                );
+            }
+
+            direccion += " - Recibe: " + nombreDestinatario
+                    + ", tel. " + telefonoDestinatario;
         }
 
         if (direccion.length() > 255) {
@@ -191,16 +266,16 @@ public class VentaWebController {
                 ? ""
                 : solicitud.getMetodoPago()) {
 
-            case "Tarjeta de Crédito / Débito":
-                metodoPago = "Tarjeta";
-                break;
-
-            case "Yape / Plin":
-                metodoPago = "Yape_Plin";
-                break;
-
-            case "Transferencia Bancaria":
-                metodoPago = "Transferencia";
+            // La tienda cobra solo con Mercado Pago (ahí el cliente elige
+            // tarjeta, Yape, banca por internet o PagoEfectivo)
+            case "Mercado Pago":
+                if (!mercadoPagoService.estaConfigurado()) {
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "El pago en línea no está disponible en este momento."
+                    );
+                }
+                metodoPago = "MercadoPago";
                 break;
 
             default:
@@ -261,7 +336,7 @@ public class VentaWebController {
 
             // El precio se obtiene desde MySQL
             BigDecimal precio =
-                    variacion.getProducto().getPrecioProd();
+                    variacion.getProducto().getPrecioVenta();
 
             BigDecimal subtotal = precio.multiply(
                     BigDecimal.valueOf(detalleCarrito.getCantidad())
@@ -277,8 +352,10 @@ public class VentaWebController {
             subtotalGeneral = subtotalGeneral.add(subtotal);
         }
 
-        // Sumar el envío configurado en el checkout
-        BigDecimal costoEnvio = new BigDecimal("15.00");
+        // El precio del envío se toma del distrito guardado en la BD
+        BigDecimal costoEnvio = zona == null
+                ? BigDecimal.ZERO
+                : zona.getPrecioEnvio();
         BigDecimal total = subtotalGeneral.add(costoEnvio);
 
         // Crear la venta web
@@ -289,6 +366,9 @@ public class VentaWebController {
         venta.setMetodoPagoWeb(metodoPago);
         venta.setEstadoPagoWeb("Pendiente");
         venta.setEstadoVentWeb("Pendiente");
+        venta.setTipoEntregaWeb(recojo ? "Recojo" : "Delivery");
+        venta.setZonaEnvio(zona);
+        venta.setCostoEnvioWeb(costoEnvio);
         venta.setTotalVentWeb(total);
 
         ventaWebRepository.save(venta);
@@ -317,7 +397,17 @@ public class VentaWebController {
         Map<String, Object> respuesta = new LinkedHashMap<>();
         respuesta.put("mensaje", "Compra registrada correctamente.");
         respuesta.put("idVentaWeb", venta.getIdVentaWeb());
+        respuesta.put("subtotal", subtotalGeneral);
+        respuesta.put("costoEnvio", costoEnvio);
         respuesta.put("total", total);
+
+        // Con Mercado Pago, el navegador va a pagar después de registrar el pedido
+        if ("MercadoPago".equals(metodoPago)) {
+            respuesta.put(
+                    "urlPago",
+                    "/pagos/mercadopago/" + venta.getIdVentaWeb() + "/pagar"
+            );
+        }
 
         return respuesta;
     }
@@ -330,6 +420,7 @@ public class VentaWebController {
                         HttpStatus.NOT_FOUND,
                         "Pedido no encontrado."
                 ));
+        sincronizarPagosPendientes(List.of(venta));
 
         model.addAttribute("ventaWeb", venta);
         model.addAttribute(
@@ -392,6 +483,63 @@ public class VentaWebController {
         private String departamento;
         private String referencia;
         private String metodoPago;
+        // "Delivery" o "Recojo" y el distrito elegido
+        private String tipoEntrega;
+        private Integer idZona;
+        // Sede elegida para el recojo en tienda: "Trujillo" o "Lima"
+        private String sedeRecojo;
+
+        public String getSedeRecojo() {
+            return sedeRecojo;
+        }
+
+        public void setSedeRecojo(String sedeRecojo) {
+            this.sedeRecojo = sedeRecojo;
+        }
+        // Datos de quien recibe cuando el pedido es para otra persona
+        private boolean otroDestinatario;
+
+        public String getTipoEntrega() {
+            return tipoEntrega;
+        }
+
+        public void setTipoEntrega(String tipoEntrega) {
+            this.tipoEntrega = tipoEntrega;
+        }
+
+        public Integer getIdZona() {
+            return idZona;
+        }
+
+        public void setIdZona(Integer idZona) {
+            this.idZona = idZona;
+        }
+        private String nombreDestinatario;
+        private String telefonoDestinatario;
+
+        public boolean isOtroDestinatario() {
+            return otroDestinatario;
+        }
+
+        public void setOtroDestinatario(boolean otroDestinatario) {
+            this.otroDestinatario = otroDestinatario;
+        }
+
+        public String getNombreDestinatario() {
+            return nombreDestinatario;
+        }
+
+        public void setNombreDestinatario(String nombreDestinatario) {
+            this.nombreDestinatario = nombreDestinatario;
+        }
+
+        public String getTelefonoDestinatario() {
+            return telefonoDestinatario;
+        }
+
+        public void setTelefonoDestinatario(String telefonoDestinatario) {
+            this.telefonoDestinatario = telefonoDestinatario;
+        }
 
         public String getDireccion() {
             return direccion;
